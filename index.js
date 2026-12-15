@@ -1,12 +1,28 @@
 const { Client, LocalAuth } = require('whatsapp-web.js');
-const qrcode = require('qrcode-terminal');
+const qrcode = require('qrcode');
 const http = require('http');
 
-// سيرفر صغير عشان Render ما يطفي الخدمة
+let lastQR = null;
+
+// سيرفر لعرض الـ QR كصورة
 const PORT = process.env.PORT || 3000;
-http.createServer((req, res) => {
-    res.writeHead(200, { 'Content-Type': 'text/plain' });
-    res.end('Bot is running!');
+http.createServer(async (req, res) => {
+    if (req.url === '/qr') {
+        if (!lastQR) {
+            res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+            return res.end('<h1>لسه ما طلع QR...</h1><p>استنى دقيقة واعمل تحديث للصفحة</p>');
+        }
+        try {
+            const img = await qrcode.toBuffer(lastQR, { width: 500, margin: 2 });
+            res.writeHead(200, { 'Content-Type': 'image/png' });
+            return res.end(img);
+        } catch (e) {
+            res.writeHead(500);
+            return res.end('Error');
+        }
+    }
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    res.end('<h1>Bot is running! البوت شغال ✅</h1><p>لربط واتساب افتح <a href="/qr">/qr</a></p>');
 }).listen(PORT, () => {
     console.log(`Server running on port ${PORT}`);
 });
@@ -40,12 +56,13 @@ const client = new Client({
 });
 
 client.on('qr', (qr) => {
-    console.log('QR RECEIVED - امسح الكود من واتساب:');
-    qrcode.generate(qr, { small: true });
+    lastQR = qr;
+    console.log('QR RECEIVED - افتح رابط الموقع /qr وامسحه');
 });
 
 client.on('ready', () => {
     console.log('✅ Bot is ready! البوت جاهز');
+    lastQR = null;
 });
 
 client.on('authenticated', () => {
@@ -60,25 +77,17 @@ client.on('disconnected', (reason) => {
     console.log('❌ Disconnected:', reason);
 });
 
-// أوامر البوت
 client.on('message', async (msg) => {
     try {
         const body = msg.body.trim().toLowerCase();
         const chat = await msg.getChat();
-
-        // لا يرد على القروبات ولا على رسائله هو
         if (chat.isGroup || msg.fromMe) return;
 
         if (body === '!ping' || body === 'ping') {
             await msg.reply('pong 🏓 البوت شغال');
         }
         else if (body === '!help' || body === 'مساعدة' || body === '!مساعدة') {
-            await msg.reply(
-                `*أوامر البوت:*\n` +
-                `!ping - فحص البوت\n` +
-                `!help - قائمة الأوامر\n` +
-                `!وقت - الوقت الحالي`
-            );
+            await msg.reply(`*أوامر البوت:*\n!ping - فحص البوت\n!help - قائمة الأوامر\n!وقت - الوقت الحالي`);
         }
         else if (body === '!وقت' || body === '!time') {
             await msg.reply('الوقت الآن: ' + new Date().toLocaleString('ar-EG', { timeZone: 'Asia/Gaza' }));
@@ -87,9 +96,9 @@ client.on('message', async (msg) => {
             await msg.reply('وعليكم السلام ورحمة الله وبركاته 👋');
         }
     } catch (err) {
-        console.log('Error in message handler:', err.message);
+        console.log('Error:', err.message);
     }
 });
 
 client.initialize();
-console.log('🚀 Starting bot... جاري تشغيل البوت');
+console.log('🚀 Starting bot...');
