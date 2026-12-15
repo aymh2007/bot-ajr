@@ -1,112 +1,95 @@
 const { Client, LocalAuth } = require('whatsapp-web.js');
 const qrcode = require('qrcode-terminal');
+const http = require('http');
 
-const GROUP_NAME = 'اصبر ولك الأجر';
-const COOLDOWN_MINUTES = 30;
-const lastMessageTime = new Map();
+// سيرفر صغير عشان Render ما يطفي الخدمة
+const PORT = process.env.PORT || 3000;
+http.createServer((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/plain' });
+    res.end('Bot is running!');
+}).listen(PORT, () => {
+    console.log(`Server running on port ${PORT}`);
+});
 
 const client = new Client({
-    authStrategy: new LocalAuth(),
+    authStrategy: new LocalAuth({
+        dataPath: './.wwebjs_auth'
+    }),
     puppeteer: {
         headless: true,
+        timeout: 120000,
         args: [
             '--no-sandbox',
             '--disable-setuid-sandbox',
             '--disable-dev-shm-usage',
+            '--disable-gpu',
             '--disable-accelerated-2d-canvas',
             '--no-first-run',
             '--no-zygote',
             '--single-process',
-            '--disable-gpu'
+            '--disable-extensions',
+            '--disable-background-timer-throttling',
+            '--disable-backgrounding-occluded-windows',
+            '--disable-renderer-backgrounding'
         ]
-    }
+    },
+    authTimeoutMs: 120000,
+    qrMaxRetries: 10,
+    takeoverOnConflict: true,
+    restartOnAuthFail: true
 });
 
 client.on('qr', (qr) => {
-    console.log('=== امسح كود QR هذا ===');
+    console.log('QR RECEIVED - امسح الكود من واتساب:');
     qrcode.generate(qr, { small: true });
 });
 
 client.on('ready', () => {
-    console.log('✅ البوت جاهز وشغال!');
-    console.log('المجموعة المستهدفة:', GROUP_NAME);
+    console.log('✅ Bot is ready! البوت جاهز');
 });
 
+client.on('authenticated', () => {
+    console.log('✅ Authenticated - تم تسجيل الدخول');
+});
+
+client.on('auth_failure', (msg) => {
+    console.log('❌ Auth failure:', msg);
+});
+
+client.on('disconnected', (reason) => {
+    console.log('❌ Disconnected:', reason);
+});
+
+// أوامر البوت
 client.on('message', async (msg) => {
     try {
+        const body = msg.body.trim().toLowerCase();
         const chat = await msg.getChat();
-        
-        // بس مجموعة اصبر ولك الأجر
-        if (!chat.isGroup) return;
-        if (chat.name !== GROUP_NAME) return;
 
-        // تجاهل رسائل البوت نفسه
-        if (msg.fromMe) return;
+        // لا يرد على القروبات ولا على رسائله هو
+        if (chat.isGroup || msg.fromMe) return;
 
-        const body = msg.body ? msg.body.trim() : '';
-        const sender = msg.author || msg.from;
-        const now = Date.now();
-
-        // تجاهل الملصقات والصور والفيديو - ما بتنحسب
-        if (msg.hasMedia || msg.type === 'sticker') {
-            // الملصقات والصور مسموحة دائما
-            if (body === '!القوانين' || body === '!متبقي') {
-                // كمل للاوامر تحت
-            } else {
-                return;
-            }
+        if (body === '!ping' || body === 'ping') {
+            await msg.reply('pong 🏓 البوت شغال');
         }
-
-        // أمر القوانين
-        if (body === '!القوانين') {
+        else if (body === '!help' || body === 'مساعدة' || body === '!مساعدة') {
             await msg.reply(
-                '📜 *قوانين مجموعة اصبر ولك الأجر*\n\n' +
-                '1️⃣ مسموح رسالة واحدة كل 30 دقيقة\n' +
-                '2️⃣ الملصقات والصور ما بتنحسب\n' +
-                '3️⃣ اكتب !متبقي لتعرف كم ضايلك\n\n' +
-                'اصبر ولك الأجر 🤲'
+                `*أوامر البوت:*\n` +
+                `!ping - فحص البوت\n` +
+                `!help - قائمة الأوامر\n` +
+                `!وقت - الوقت الحالي`
             );
-            return;
         }
-
-        // أمر متبقي
-        if (body === '!متبقي') {
-            const last = lastMessageTime.get(sender);
-            if (!last) {
-                await msg.reply('✅ بتقدر تبعت هلأ، ما بعتت أي رسالة من قبل.');
-                return;
-            }
-            const diffMin = Math.floor((now - last) / 60000);
-            const remaining = COOLDOWN_MINUTES - diffMin;
-            if (remaining <= 0) {
-                await msg.reply('✅ بتقدر تبعت هلأ، خلصت الـ 30 دقيقة.');
-            } else {
-                await msg.reply(`⏳ ضايلك ${remaining} دقيقة عشان تقدر تبعت رسالة جديدة.`);
-            }
-            return;
+        else if (body === '!وقت' || body === '!time') {
+            await msg.reply('الوقت الآن: ' + new Date().toLocaleString('ar-EG', { timeZone: 'Asia/Gaza' }));
         }
-
-        // لو الرسالة فاضية تجاهلها
-        if (!body) return;
-
-        // فحص الـ 30 دقيقة
-        const last = lastMessageTime.get(sender);
-        if (last) {
-            const diffMin = (now - last) / 60000;
-            if (diffMin < COOLDOWN_MINUTES) {
-                await msg.delete(true);
-                console.log(`تم حذف رسالة من ${sender} - لسه ما مر 30 دقيقة`);
-                return;
-            }
+        else if (body === 'السلام عليكم' || body === 'سلام') {
+            await msg.reply('وعليكم السلام ورحمة الله وبركاته 👋');
         }
-
-        // حفظ وقت الرسالة
-        lastMessageTime.set(sender, now);
-        console.log(`رسالة مقبولة من ${sender}: ${body}`);
-
     } catch (err) {
-        console.error('خطأ:', err);
+        console.log('Error in message handler:', err.message);
     }
 });
 
 client.initialize();
+console.log('🚀 Starting bot... جاري تشغيل البوت');
