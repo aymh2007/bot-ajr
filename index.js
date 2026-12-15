@@ -1,37 +1,15 @@
 const { Client, LocalAuth } = require('whatsapp-web.js');
 const qrcode = require('qrcode');
 const http = require('http');
+const puppeteer = require('puppeteer');
 
 let lastQR = null;
+
+// بنحفظ أوقات رسائل كل عضو
 const userMsgTimes = new Map();
 
-// رقم المشرف - ما بينحسب عليه
+// رقم المشرف - مستثنى من كل القوانين
 const ADMIN = '970567169677@c.us';
-
-function getToday() {
-    return new Date().toISOString().slice(0, 10);
-}
-
-const WELCOME_MSG = `*بسم الله الرحمن الرحيم*
-
-*السلام عليكم ورحمة الله وبركاته،*
-
-أهلاً وسهلاً بكم جميعاً في هذه المجموعة، ويسعدنا انضمامكم إلينا، ونسأل الله أن تكون هذه المجموعة نافعة ومباركة للجميع.
-
-*نودّ أن نلفت عنايتكم الكريمة إلى أمر تنظيمي يهدف إلى تحقيق أكبر قدر من الفائدة للجميع:*
-
-عندما ترد رسائل كثيرة متتالية في وقت واحد، فإن كثيراً من الأعضاء لا يتمكنون من قراءتها جميعاً، وبذلك تفقد هذه الرسائل أثرها وفائدتها، على الرغم من أهميتها وقيمتها.
-
-*وعليه، نرجو من الجميع الالتزام بما يلي:*
-1. أن لا يزيد عدد الرسائل المرسلة عن *خمس رسائل في اليوم الواحد* كحد أقصى.
-2. أن تكون الرسائل *متباعدة على مدار اليوم*، وليست مرسلة دفعة واحدة في وقت واحد.
-3. أن يكون الهدف من كل رسالة هو الفائدة والوضوح، لا الكثرة.
-
-*إن التزامنا بهذا التنظيم يضمن وصول الرسائل إلى الجميع، وقراءتها بعناية، والاستفادة منها على الوجه الأمثل.*
-
-نشكر لكم حسن تفهمكم وتعاونكم، ونشكر كل من يحرص على نفع الآخرين وإفادتهم.
-
-*أهلاً وسهلاً بكم مرة أخرى، ومرحباً بانضمامكم إلينا في مجموعة اصبر ولك الأجر.*`;
 
 const PORT = process.env.PORT || 3000;
 http.createServer(async (req, res) => {
@@ -51,6 +29,7 @@ http.createServer(async (req, res) => {
 const client = new Client({
     authStrategy: new LocalAuth({ dataPath: './.wwebjs_auth' }),
     puppeteer: {
+        executablePath: puppeteer.executablePath(),
         headless: true,
         timeout: 120000,
         args: ['--no-sandbox','--disable-setuid-sandbox','--disable-dev-shm-usage','--disable-gpu','--no-first-run','--no-zygote','--single-process']
@@ -65,41 +44,65 @@ client.on('ready', () => { console.log('Bot is ready'); lastQR = null; });
 client.on('authenticated', () => console.log('Authenticated'));
 client.on('disconnected', (r) => console.log('Disconnected:', r));
 
-client.on('group_join', async (notification) => {
-    try {
-        const chat = await notification.getChat();
-        await chat.sendMessage(WELCOME_MSG);
-    } catch (e) { console.log(e.message); }
-});
-
 client.on('message', async (msg) => {
     try {
         const chat = await msg.getChat();
+        // جروب فقط
         if (!chat.isGroup) return;
         if (msg.fromMe) return;
 
         const body = msg.body.trim().toLowerCase();
-        if (body === '!ترحيب') { await msg.reply(WELCOME_MSG); return; }
-        if (body === '!ping') { await msg.reply('البوت شغال ✅'); return; }
+        // أمر فحص بس للمشرف
+        if (body === '!ping') {
+            await msg.reply('البوت شغال ✅ - بيطبق قانون 5 رسائل باليوم');
+            return;
+        }
 
         const authorId = msg.author || msg.from;
 
         // المشرف مستثنى - بيبعت براحته
         if (authorId === ADMIN) return;
 
-        // نحسب كم رسالة بعت اليوم
-        const key = chat.id._serialized + '_' + authorId + '_' + getToday();
-        let count = userMsgTimes.get(key) || 0;
+        const now = Date.now();
+        const groupId = chat.id._serialized;
+        const key = groupId + '_' + authorId;
 
-        if (count >= 5) {
+        // نجيب كل أوقات رسائل هاد العضو
+        let times = userMsgTimes.get(key) || [];
+
+        // نمسح رسائل الأيام القديمة - بنخلي بس رسائل اليوم
+        const startOfDay = new Date();
+        startOfDay.setHours(0, 0, 0, 0);
+        times = times.filter(t => t >= startOfDay.getTime());
+
+        // نحسب كم رسالة بعت بآخر 30 دقيقة
+        const last30Min = times.filter(t => now - t < 30 * 60 * 1000);
+
+        // القانون 1 - من التعليمات: الرسائل لازم تكون متباعدة، مش دفعة وحدة
+        // ممنوع أكثر من رسالتين كل 30 دقيقة
+        if (last30Min.length >= 2) {
             await msg.delete(true);
-            await chat.sendMessage(`⚠️ @${authorId.split('@')[0]} وصلت للحد الأقصى اليوم (5 رسائل)، بكرا بتقدر ترسل من جديد.`, { mentions: [authorId] });
+            await chat.sendMessage(`⏳ @${authorId.split('@')[0]} الرجاء التباعد بين الرسائل، ممنوع أكثر من رسالتين كل 30 دقيقة، حسب تعليمات المجموعة.`, { mentions: [authorId] });
+            console.log('حذف - أكثر من 2 كل 30 دقيقة:', authorId);
             return;
         }
 
-        userMsgTimes.set(key, count + 1);
-        console.log(`رسالة ${count + 1}/5 من ${authorId}`);
-    } catch (e) { console.log('Error:', e.message); }
+        // القانون 2 - من التعليمات: 5 رسائل باليوم كحد أقصى
+        if (times.length >= 5) {
+            await msg.delete(true);
+            await chat.sendMessage(`⚠️ @${authorId.split('@')[0]} وصلت للحد الأقصى اليوم (5 رسائل في اليوم الواحد)، بكرا بتقدر ترسل من جديد.`, { mentions: [authorId] });
+            console.log('حذف - تجاوز 5 باليوم:', authorId);
+            return;
+        }
+
+        // مسموح - بنسجل وقت الرسالة
+        times.push(now);
+        userMsgTimes.set(key, times);
+        console.log(`رسالة مقبولة ${times.length}/5 اليوم، و ${last30Min.length + 1}/2 كل 30 دقيقة - من ${authorId}`);
+
+    } catch (e) {
+        console.log('Error:', e.message);
+    }
 });
 
 client.initialize();
